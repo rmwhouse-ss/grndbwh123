@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GRN Status Dashboard</title>
+<meta name="claude:search" content="A full-screen black warehouse dashboard that reads the material delivery logbook Excel file and shows, for every material code and name, whether its GRN is done, pending or not done. Pick a site (four 3P plants or the main warehouse), upload the logbook, then check a GRN number or material code. Includes material type (raw or packing), a waiting list and a plant overview tab.">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#000;--panel:#0d1014;--panel2:#151a20;--line:#252c35;--ink:#f2f5f7;--muted:#8e9aa6;--ok:#22c55e;--wait:#f5b400;--no:#ef4444;--cy:#38bdf8;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark}}
+:root[data-theme="dark"]{color-scheme:dark}
+*,*::before,*::after{box-sizing:inherit}
+html,body{height:100%;margin:0;background:#000}
+:fullscreen,::backdrop{background:#000}
+body{color:var(--ink);font:15px/1.45 Barlow,"Segoe UI",Roboto,Arial,sans-serif}
+[hidden]{display:none!important}
+button{font:inherit;font-weight:600;padding:9px 16px;border:0;border-radius:6px;cursor:pointer;background:var(--wait);color:#000}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:focus-visible,input:focus-visible,select:focus-visible,.dz:focus-visible{outline:3px solid var(--cy);outline-offset:2px}
+input,select{font:inherit;padding:9px 11px;border:1px solid var(--line);border-radius:6px;background:var(--panel2);color:var(--ink);width:100%}
+label{display:flex;flex-direction:column;font-size:.9rem;color:var(--muted);font-weight:600;gap:4px}
+h1,h2{margin:0;font-weight:800}h2{font-size:1.1rem;margin-bottom:10px}
+.picker{display:none;height:100%;align-items:center;justify-content:center;padding:24px;text-align:center}
+body.picking .picker{display:flex}body.picking .app{display:none}
+.pbox{width:min(900px,100%)}.pbox h1{font-size:2.6rem}.pbox p{color:var(--muted);font-size:1.2rem}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin-top:24px}
+.choice{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-top:6px solid var(--cy);padding:38px 18px;font-size:1.7rem;font-weight:800;border-radius:10px}
+.choice:hover{border-top-color:var(--wait);background:var(--panel2)}
+.choice small{display:block;font-size:.95rem;font-weight:500;color:var(--muted);margin-top:6px}
+.app{height:100vh;height:100dvh;width:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr);gap:12px;padding:14px 18px}
+body.ovmode .kpis,body.ovmode .grid{display:none}body.ovmode .app{grid-template-rows:auto minmax(0,1fr)}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:10px}.top h1{font-size:1.7rem;flex:1}
+.site{background:var(--wait);color:#000;font-size:.95rem;padding:2px 12px;border-radius:20px;margin-left:8px;vertical-align:middle}
+.tab.on{background:var(--cy);color:#000;border-color:var(--cy)}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 16px;border-left:5px solid var(--cy)}
+.kpi b{display:block;font-size:2rem;font-weight:800;line-height:1.1}.kpi span{color:var(--muted);font-size:.85rem}
+.kpi.ok{border-left-color:var(--ok)}.kpi.wait{border-left-color:var(--wait)}.kpi.no{border-left-color:var(--no)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);grid-template-rows:auto auto minmax(0,1fr);grid-template-areas:"check mats" "upload mats" "left mats";gap:12px;min-height:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.checkcard{grid-area:check}.upcard{grid-area:upload}
+.checkcard h2,.upcard h2{font-size:1.3rem}
+.checkcard input{font-size:1.5rem;font-weight:600;padding:14px 16px}
+.checkcard button{width:100%;font-size:1.3rem;padding:14px;margin-top:10px}
+.leftstack{grid-area:left;display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+#result{flex:none}#result:empty{display:none}
+.matcard{grid-area:mats;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.dz{border:2px dashed var(--line);border-radius:10px;padding:18px;text-align:center;cursor:pointer;background:var(--panel2)}
+.dz:hover,.dz.over{border-color:var(--cy)}.dz b{font-size:1.15rem}.dz span{display:block;color:var(--muted);font-size:.9rem}
+.upinfo{margin-top:8px;color:var(--cy);font-size:.95rem}
+.sign{border-radius:10px;padding:18px 20px;background:var(--panel2);border:1px solid var(--line);border-left:12px solid var(--muted);animation:pop .35s ease-out}
+.sign+.sign{margin-top:10px}
+.sign .big{font-size:clamp(1.8rem,2.8vw,3rem);font-weight:800;line-height:1.1}
+.sign.ok{border-left-color:var(--ok)}.sign.ok .big{color:var(--ok)}
+.sign.wait{border-left-color:var(--wait)}.sign.wait .big{color:var(--wait)}
+.sign.no{border-left-color:var(--no)}.sign.no .big{color:var(--no)}
+.sign .meta{color:var(--muted);margin-top:8px;font-size:1.05rem}.sign .why{margin-top:6px;font-weight:600;font-size:1.1rem}
+@keyframes pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+.watch{flex:1;min-height:0;overflow:auto}
+.wcount{background:var(--wait);color:#000;border-radius:20px;padding:1px 10px;font-size:.9rem;margin-left:6px}
+.witem{display:grid;grid-template-columns:1fr auto;align-items:center;gap:12px;padding:10px 12px;border-radius:8px;background:var(--panel2);margin-bottom:8px;cursor:pointer;border-left:5px solid var(--wait)}
+.witem:hover{outline:1px solid var(--wait)}.witem.no{border-left-color:var(--no)}
+.witem small{display:block;color:var(--muted);font-size:.85rem}
+.witem .d{font-weight:800;font-size:1.3rem;text-align:right}.witem .d.late{color:var(--no)}
+.witem .d span{display:block;font-size:.7rem;font-weight:600;color:var(--muted)}
+.allok{color:var(--ok);font-weight:600}.empty{color:var(--muted)}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.tools input{width:auto}.tools select{width:auto}
+.chip{padding:6px 14px;border-radius:20px;background:transparent;color:var(--ink);border:1px solid var(--line)}
+.chip.on{background:var(--cy);color:#000;border-color:var(--cy)}
+.tablewrap{flex:1;min-height:0;overflow:auto}
+table{border-collapse:collapse;width:100%;min-width:860px}
+th,td{text-align:left;padding:8px 7px;border-bottom:1px solid var(--line);font-size:.9rem}
+th{color:var(--muted);position:sticky;top:0;background:var(--panel);z-index:1}
+tbody tr{cursor:pointer}tbody tr:hover{background:var(--panel2)}
+.pill{font-weight:700;padding:2px 10px;border-radius:20px;font-size:.8rem;color:#000;white-space:nowrap}
+.pill.ok{background:var(--ok)}.pill.wait{background:var(--wait)}.pill.no{background:var(--no)}
+.tp{font-weight:700;color:var(--cy)}
+.note{color:var(--cy);font-size:.9rem}
+.donut{width:110px;height:110px;border-radius:50%;flex:none;display:grid;place-items:center}
+.donut i{width:74px;height:74px;border-radius:50%;background:var(--panel);display:grid;place-items:center;font-style:normal;font-size:1.3rem;font-weight:800}
+.bar{margin:8px 0}.bar .lab{display:flex;justify-content:space-between;font-size:.88rem;color:var(--muted)}
+.bar .track{height:14px;background:var(--panel2);border-radius:7px;overflow:hidden;margin-top:3px}
+.bar .fill{height:100%;border-radius:7px;transition:width .5s}
+.ov{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));grid-auto-rows:minmax(0,1fr);gap:12px;min-height:0}
+.ovc{display:flex;flex-direction:column;justify-content:space-evenly;overflow:hidden}
+.ovc.cur{border-color:var(--wait)}.ovc.all{border-color:var(--cy)}
+.ovtop{display:flex;align-items:center;gap:20px}
+.ovnum b{display:block;font-size:2.2rem;font-weight:800;line-height:1.1}.ovnum span{color:var(--muted)}
+.modal{position:fixed;inset:0;background:rgba(0,0,0,.8);display:flex;align-items:center;justify-content:center;z-index:50;padding:20px}
+.mbox{background:var(--panel);border:1px solid var(--line);border-top:6px solid var(--no);border-radius:10px;padding:22px;width:min(420px,100%);display:flex;flex-direction:column;gap:12px}
+.err{color:var(--no);font-weight:600;min-height:1.3em}.mrow{display:flex;gap:8px;justify-content:flex-end}
+body.fullview .kpis{display:none}body.fullview .app{grid-template-rows:auto minmax(0,1fr);padding:8px 10px;gap:8px}body.fullview .top h1{font-size:1.3rem}
+.dcard{margin-top:10px}.dlist{max-height:260px;overflow:auto}
+.dl{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:8px 6px;border-bottom:1px solid var(--line);cursor:pointer;color:var(--ink);font-size:.95rem;flex-direction:row}
+.dl input{width:20px;height:20px;padding:0}.dl b{color:var(--cy);font-size:.8rem}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--panel2);border:1px solid var(--cy);border-radius:10px;padding:12px 16px;z-index:60;max-width:min(640px,92vw);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.site.role{background:var(--cy)}
+.mh{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;margin-bottom:8px}.mh h2{margin:0}
+.upcard{padding:12px}.upcard h2{font-size:1.1rem;margin-bottom:8px}.dz{padding:10px}.dz b{font-size:1rem}.upbtns{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.upbtns button{padding:6px 12px;font-size:.85rem}
+.tools{margin-bottom:6px}.tools input,.tools select{padding:7px 10px;font-size:.92rem}.tools input{flex:1 1 160px}.chip{padding:5px 12px;font-size:.9rem}
+th,td{padding:6px 7px}
+.dbox{width:min(1100px,96vw);max-height:92vh;border-top-color:var(--cy)}
+.dmh{display:flex;justify-content:space-between;align-items:center;gap:12px}.dmh h2{margin:0;font-size:1.3rem}
+.dmnote{color:var(--cy);min-height:1.2em}.dmbody{overflow:auto;max-height:calc(92vh - 150px)}
+.dbox .dr{grid-template-columns:minmax(260px,1.5fr) minmax(200px,1fr) minmax(200px,1fr) auto;padding:12px 0}
+.dbox .dr label{font-size:.9rem}.dbox .dr input{font-size:1.1rem;padding:11px 12px}.dbox .dr button{font-size:1.05rem;padding:11px 18px}
+@media (max-width:700px){.dbox .dr{grid-template-columns:1fr}.dr .ndt{grid-column:auto}}
+.login{width:min(380px,100%);margin:26px auto 0;display:flex;flex-direction:column;gap:14px;text-align:left}
+.login input{font-size:1.2rem;padding:13px 14px}.login button{font-size:1.2rem;padding:13px}
+.tools input[type=date]{flex:0 0 auto}
+.sm{padding:4px 10px;font-size:.8rem;white-space:nowrap}
+.dtl td{background:var(--panel2);padding:10px 14px;cursor:default}.dh{font-weight:700;margin-bottom:6px}
+.dr{display:grid;grid-template-columns:minmax(220px,1.4fr) 1fr 1fr auto;gap:10px;align-items:end;padding:8px 0;border-top:1px solid var(--line)}
+.dr label{font-size:.8rem}.dr input{padding:7px 9px}.dr .ndt{grid-column:2/-1;color:var(--no)}
+body.viewer .upcard,body.viewer #clearBtn,body.viewer #pwBtn{display:none}
+@media (min-width:901px){body.viewer .grid{grid-template-rows:auto minmax(0,1fr);grid-template-areas:"check mats" "left mats"}}
+@media (max-width:900px){.app{height:auto}.grid{grid-template-columns:1fr;grid-template-rows:none;grid-template-areas:"check" "upload" "left" "mats"}.matcard{min-height:420px}.kpis{grid-template-columns:repeat(2,1fr)}.ov{grid-template-columns:1fr;grid-auto-rows:auto}}
+</style>
+</head>
+<body class="picking">
+<div class="picker">
+ <div class="pbox">
+  <h1>GRN Status Dashboard</h1>
+  <p id="pTitle">Sign In to Continue</p>
+  <div class="login" id="step0">
+   <label>Username<input id="lu" autocomplete="username" autocapitalize="off" spellcheck="false"></label>
+   <label>Password<input id="lp" type="password" autocomplete="current-password"></label>
+   <div class="err" id="lerr"></div>
+   <button id="lbtn">Sign In</button>
+  </div>
+  <div class="choices" id="step1" hidden>
+   <button class="choice" data-p="CD">CD</button><button class="choice" data-p="RP">RP</button>
+   <button class="choice" data-p="Hespurus">Hespurus</button><button class="choice" data-p="PR">PR</button>
+  </div>
+  <button class="ghost" id="backBtn" hidden style="margin-top:18px">Back</button>
+ </div>
+</div>
+<div class="app">
+ <header class="top">
+  <h1>GRN Status Dashboard <span class="site" id="siteTag"></span><span class="site role" id="roleTag"></span></h1>
+  <button class="ghost tab on" id="tabDash">Dashboard</button>
+  <button class="ghost tab" id="tabOv">Plant Overview</button>
+  <button class="ghost" id="roleBtn">Sign Out</button>
+  <button class="ghost" id="siteBtn">Change Site</button>
+  <button id="fsBtn" title="Full Screen (Press F)">Full Screen</button>
+ </header>
+ <div class="kpis">
+  <div class="kpi"><b id="kTotal">0</b><span>Total Materials</span></div>
+  <div class="kpi ok"><b id="kDone">0</b><span>GRN Done</span></div>
+  <div class="kpi wait"><b id="kPend">0</b><span>GRN Pending</span></div>
+  <div class="kpi no"><b id="kNo">0</b><span>GRN Not Done</span></div>
+  <div class="kpi"><b id="kPct">0%</b><span>Completion Rate</span></div>
+ </div>
+ <div class="grid">
+  <section class="card checkcard"><h2>Check GRN Status</h2>
+   <label>GRN Number or Material Code<input id="qNo" placeholder="e.g. 5000612362 or 211983" autocomplete="off"></label>
+   <button id="checkBtn">Check GRN</button>
+  </section>
+  <section class="card upcard"><h2>Upload Material Logbook</h2>
+   <div class="dz" id="dz" tabindex="0" role="button"><b>Choose or Drop the Logbook Excel File</b><span>The Sub Material Delivery sheets are read automatically (.xlsx)</span></div>
+   <input type="file" id="file" accept=".xlsx,.xlsm,.xls" hidden>
+   <div class="upinfo" id="upInfo">No Logbook Uploaded Yet.</div>
+   <div class="upbtns"><button class="ghost" id="clearBtn">Clear Data</button><button class="ghost" id="pwBtn">Manage Logins</button></div>
+  </section>
+  <div class="leftstack">
+   <div id="result" aria-live="polite"></div>
+   <section class="card watch"><h2>Materials Waiting for GRN <span class="wcount" id="wCount">0</span></h2><div id="watch"></div></section>
+  </div>
+  <section class="card matcard"><div class="mh"><h2>Material GRN Status</h2><span class="note" id="rInfo"></span></div>
+   <div class="tools">
+    <span id="chips"></span>
+    <select id="rng" aria-label="Date Range"><option value="7">Last 7 Days</option><option value="30">Last 30 Days</option><option value="60">Last 60 Days</option><option value="90">Last 90 Days</option><option value="all">All Dates</option><option value="custom">Custom Range</option></select>
+    <input type="date" id="rf" aria-label="From Date" hidden><input type="date" id="rt" aria-label="To Date" hidden>
+    <select id="sf" aria-label="Status Filter"><option value="">All Statuses</option><option>Done</option><option>Pending</option><option>Not Done</option></select>
+    <input id="filter" placeholder="Search by Material Code or Name">
+   </div>
+   <div class="tablewrap"><table>
+    <thead><tr><th>Material Code</th><th>Material Name</th><th>Type</th><th>Deliveries</th><th>GRN Done</th><th>Pending</th><th>Not Done</th><th>GRN Status</th><th>Latest GRN No.</th><th></th></tr></thead>
+    <tbody id="rows"></tbody></table></div>
+  </section>
+ </div>
+ <div class="ov" id="ov" hidden></div>
+</div>
+<datalist id="reasons"><option>Waiting for Costing Done Mail</option><option>QA Inspection Pending</option><option>Documents Not Received</option><option>Quantity Mismatch</option><option>PO Not Released</option><option>Damaged Goods</option><option>Transaction (TR) Pending</option><option>System Issue</option></datalist>
+<div class="modal" id="cm" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="cmTitle">
+ <h2 id="cmTitle">Manage Logins</h2>
+ <label>Admin Username<input id="cAu" autocomplete="off"></label>
+ <label>Admin Password (Leave Blank to Keep)<input type="password" id="cAp" autocomplete="new-password"></label>
+ <label>Viewer Username<input id="cVu" autocomplete="off"></label>
+ <label>Viewer Password (Leave Blank to Keep)<input type="password" id="cVp" autocomplete="new-password"></label>
+ <div class="err" id="cmErr"></div>
+ <div class="mrow"><button class="ghost" id="cmCancel">Cancel</button><button id="cmSave">Save</button></div>
+</div></div>
+<div class="modal" id="dm" hidden><div class="mbox dbox" role="dialog" aria-modal="true" aria-labelledby="dmTitle">
+ <div class="dmh"><h2 id="dmTitle"></h2><button class="ghost" id="dmClose">Close</button></div>
+ <div class="dmnote" id="dmNote"></div>
+ <div class="dmbody" id="dmBody"></div>
+</div></div>
+<div class="toast" id="toast" hidden></div>
+<div class="modal" id="pw" hidden><div class="mbox" role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+ <h2 id="pwTitle">Enter Password</h2>
+ <label>Password<input type="password" id="pwIn" autocomplete="off"></label>
+ <label id="pwNewWrap" hidden>New Password<input type="password" id="pwNew" autocomplete="off"></label>
+ <div class="err" id="pwErr"></div>
+ <div class="mrow"><button class="ghost" id="pwCancel">Cancel</button><button id="pwOk">Confirm</button></div>
+</div></div>
+<script>
+const $=id=>document.getElementById(id);
+const norm=s=>String(s==null?'':s).trim().toUpperCase();
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const cls={Done:'ok',Pending:'wait','Not Done':'no'};
+const TYPES={RM:'Raw Material',PM:'Packing Material',FG:'Finished Goods',Other:'Other'};
+const typeOf=c=>/^10/.test(c)?'RM':/^(20|21|90|91)/.test(c)?'PM':/^50/.test(c)?'FG':'Other';
+const clean=v=>String(v==null?'':v).replace(/[\u00a0\s]+/g,' ').trim();
+function ymd(v){const d=new Date(v.getTime()+43200000);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function parseWorkbook(X,wb){
+ const names=wb.SheetNames.filter(n=>/sub material|\bpm\b|\brm\b/i.test(n));
+ if(!names.length)throw new Error('Could not find the Sub Material Delivery (PM / RM) sheets in this file.');
+ const map=new Map();let read=0;
+ names.forEach(n=>{
+  const a=X.utils.sheet_to_json(wb.Sheets[n],{header:1,defval:null,raw:true,range:'A1:M12000'});if(!a.length)return;
+  const h=a[0].map(x=>clean(x).toLowerCase()),f=re=>h.findIndex(x=>re.test(x));
+  const ix={d:f(/^date/),s:f(/supplier/),n:f(/description/),c:f(/^material$/),m:f(/mmt/),q:f(/material in/),i:f(/invoice/),p:f(/^po/),g:h.findIndex(x=>/grn/.test(x)&&!/date/.test(x))};
+  if(ix.c<0||ix.g<0)return;
+  for(let r=1;r<a.length;r++){const row=a[r];if(!row)continue;
+   const code=clean(row[ix.c]);if(!/^\d{4,}$/.test(code))continue;
+   const q=Number(row[ix.q]);if(!(q>0))continue;
+   const dv=row[ix.d];const d=Object.prototype.toString.call(dv)==='[object Date]'&&dv.getFullYear()>2000?ymd(dv):'';
+   let g=clean(row[ix.g]);if(g==='-')g='';
+   const l={d,s:clean(row[ix.s]),n:clean(row[ix.n]),c:code,m:clean(row[ix.m]),q,i:clean(row[ix.i]),p:clean(row[ix.p]),g};
+   const k=r+'|'+l.c,o=map.get(k);read++;
+   if(o){if(!o.g&&l.g)o.g=l.g}else map.set(k,l)}
+ });
+ return{lines:[...map.values()],sheets:names,read};
+}
+function mo(k){const o=marks[k];return o&&typeof o==='object'?o:(o?{m:1}:{})}
+const eg=l=>l.g||mo(l.k).g||'';
+const fmt=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let rng={m:'30',f:'',t:''};try{rng=Object.assign(rng,JSON.parse(localStorage.getItem('grn-rng')))}catch(e){}
+function getRange(){if(rng.m==='all')return null;if(rng.m==='custom')return[rng.f||'',rng.t||''];const t=new Date(),f=new Date(t);f.setDate(f.getDate()-parseInt(rng.m,10));return[fmt(f),fmt(t)]}
+const inR=(l,R)=>!R||(l.d&&(!R[0]||l.d>=R[0])&&(!R[1]||l.d<=R[1]));
+const rangeLabel=()=>rng.m==='all'?'All Dates':rng.m==='custom'?(rng.f||'Start')+' to '+(rng.t||'Today'):'Last '+rng.m+' Days';
+let ROLE='',vl=[],openC='';const isAdmin=()=>ROLE==='admin';
+function agg(ls,mk){mk=mk||{};const M=new Map();
+ ls.forEach(l=>{let m=M.get(l.c);if(!m){m={c:l.c,n:l.n,t:typeOf(l.c),total:0,done:0,nd:0,pw:0,grn:'',grnD:'',old:''};M.set(l.c,m)}
+  if(l.n)m.n=l.n;m.total++;
+  const o=mk[l.k],ob=o&&typeof o==='object'?o:(o?{m:1}:{}),g=l.g||ob.g||'';
+  if(g){m.done++;if(!m.grnD||l.d>=m.grnD){m.grn=g;m.grnD=l.d}}else{if(ob.m)m.nd++;else m.pw++;if(l.d&&(!m.old||l.d<m.old))m.old=l.d}});
+ return[...M.values()].map(m=>(m.st=m.nd>0?'Not Done':m.pw>0?'Pending':'Done',m.wait=m.total-m.done,m)).sort((a,b)=>a.c.localeCompare(b.c))}
+function counts(ms){const c={Done:0,Pending:0,'Not Done':0};ms.forEach(m=>c[m.st]++);return c}
+let KEY='',SITE='',lines=[],mats=[],tf='',marks={};
+const slug=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,'-');
+const keyOf=s=>'grn-lines-v2-'+slug(s);
+function readSite(s){try{const r=JSON.parse(localStorage.getItem(keyOf(s)));return Array.isArray(r)?ensureKeys(r):[]}catch(e){return[]}}
+function ensureKeys(ls){const n={};ls.forEach(l=>{const b=[l.d,l.c,l.q,l.i,l.p].join('|');n[b]=(n[b]||0)+1;l.k=b+'#'+n[b]});return ls}
+const mkOf=s=>'grn-mail-v1-'+slug(s);
+function readMarks(s){try{return JSON.parse(localStorage.getItem(mkOf(s)))||{}}catch(e){return{}}}
+const saveMarks=()=>{try{localStorage.setItem(mkOf(SITE),JSON.stringify(marks))}catch(e){}};
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(lines))}catch(e){$('upInfo').textContent='Could Not Save in This Browser (Storage Full or Blocked).'}};
+const days=d=>d?Math.max(0,Math.floor((Date.now()-Date.parse(d+'T00:00'))/864e5)):null;
+function sign(m){const big=m.st==='Done'?'GRN Done':m.st==='Pending'?'GRN Is Pending':"Haven't Done the GRN";
+ const dd=days(m.old);let why='';
+ if(m.st==='Pending'){const rs={};vl.filter(l=>l.c===m.c&&!eg(l)&&!mo(l.k).m).forEach(l=>{const r=mo(l.k).r||'Waiting for Costing Done Mail';rs[r]=(rs[r]||0)+1});why='Pending Reasons: '+Object.entries(rs).map(([r,n])=>esc(r)+' ('+n+')').join(', ')}
+ else if(m.st==='Not Done')why='Costing Done Mail Received – GRN Not Done Yet';
+ return `<div class="sign ${cls[m.st]}"><div class="big">${big}</div><div class="meta">${esc(m.c)} – ${esc(m.n)} · ${TYPES[m.t]} · ${m.done} of ${m.total} Deliveries GRN Done · ${m.pw} Pending · ${m.nd} Not Done${m.grn?' · Latest GRN '+esc(m.grn):''}</div>${why?`<div class="why">${why}${m.old?' · Oldest Waiting '+esc(m.old)+(dd!=null?' ('+dd+' Days)':''):''}</div>`:''}</div>${m.st==='Done'?'':dlist(m)}`}
+function dlist(m){const L=vl.filter(l=>l.c===m.c&&!eg(l)).sort((x,y)=>x.d<y.d?-1:1),dis=isAdmin()?'':'disabled';
+ return `<div class="card dcard"><h2>Deliveries Waiting for GRN</h2><div class="dlist">${L.map(l=>{const o=mo(l.k);return `<label class="dl"><input type="checkbox" data-k="${esc(l.k)}" ${o.m?'checked':''} ${dis}><span>${esc(l.d||'No Date')} · Qty ${l.q} · PO ${esc(l.p||'-')} · Invoice ${esc(l.i||'-')}${o.m?'':' · '+esc(o.r||'Waiting for Costing Done Mail')}</span><b>Costing Mail Received</b></label>`}).join('')}</div></div>`}
+$('result').onchange=e=>{const c=e.target.closest('input[data-k]');if(!c||!isAdmin())return;const k=c.dataset.k,o=mo(k);if(c.checked)o.m=1;else delete o.m;if(Object.keys(o).length)marks[k]=o;else delete marks[k];saveMarks();
+ const sc=($('result').querySelector('.dlist')||{}).scrollTop||0;render();check();const dl=$('result').querySelector('.dlist');if(dl)dl.scrollTop=sc};
+function check(){const q=norm($('qNo').value),r=$('result');
+ if(!q){r.innerHTML='<div class="sign"><div class="big">Enter a GRN Number or Material Code</div></div>';return}
+ const byG=lines.filter(l=>norm(eg(l))===q);
+ if(byG.length){const m=agg(byG,marks),man=!byG[0].g;
+  r.innerHTML=`<div class="sign ok"><div class="big">GRN Done</div><div class="meta">GRN ${esc(eg(byG[0]))}${man?' (Entered Manually)':''} · ${m.map(x=>esc(x.c)+' – '+esc(x.n)+' ('+TYPES[x.t]+')').join(' | ')}</div><div class="why">${byG.length} Delivery Line${byG.length>1?'s':''} · Latest ${esc(byG.map(l=>l.d).sort().pop())} · PO ${esc(byG[0].p||'-')}</div></div>`;return}
+ let hit=mats.filter(m=>norm(m.c)===q);if(!hit.length&&q.length>=3)hit=mats.filter(m=>norm(m.n).includes(q)).slice(0,4);
+ r.innerHTML=hit.length?hit.map(sign).join(''):`<div class="sign no"><div class="big">Haven't Done the GRN</div><div class="meta">No GRN or material matching ${esc(q)} was found in the uploaded logbook for the selected period (${esc(rangeLabel())}).</div></div>`}
+const runCheck=()=>{check();const el=$('result');if(el.scrollIntoView)el.scrollIntoView({block:'nearest',behavior:'smooth'})};
+function dtl(m){const L=vl.filter(l=>l.c===m.c&&!eg(l)).sort((x,y)=>x.d<y.d?-1:1),ad=isAdmin();
+ if(!L.length)return '<div class="allok">All Deliveries for This Material Are GRN Done.</div>';
+ return L.map(l=>{const o=mo(l.k),k=esc(l.k),info=`${esc(l.d||'No Date')} · Qty ${l.q} · PO ${esc(l.p||'-')} · Invoice ${esc(l.i||'-')}`;
+  if(o.m)return `<div class="dr"><span>${info}</span><b class="ndt">Costing Mail Received – This GRN Must Be Completed in the Logbook</b></div>`;
+  return ad?`<div class="dr"><span>${info}</span><label>Pending Reason<input data-r="${k}" list="reasons" value="${esc(o.r||'')}" placeholder="Waiting for Costing Done Mail"></label><label>GRN / Transaction No.<input data-g="${k}"></label><button data-s="${k}">Complete GRN</button></div>`
+   :`<div class="dr"><span>${info}</span><b>Pending: ${esc(o.r||'Waiting for Costing Done Mail')}</b></div>`}).join('')}
+function showDetail(){const m=mats.find(x=>x.c===openC);if(!m){openC='';$('dm').hidden=true;return}
+ const keep={};$('dmBody').querySelectorAll('[data-g],[data-r]').forEach(i=>{keep[(i.dataset.g?'g:':'r:')+(i.dataset.g||i.dataset.r)]=i.value});
+ $('dmTitle').textContent=m.c+' – '+m.n;$('dmBody').innerHTML=dtl(m);
+ $('dmBody').querySelectorAll('[data-g],[data-r]').forEach(i=>{const v=keep[(i.dataset.g?'g:':'r:')+(i.dataset.g||i.dataset.r)];if(v)i.value=v});
+ $('dm').hidden=false}
+function render(){
+ const R=getRange();vl=lines.filter(l=>inR(l,R));mats=agg(vl,marks);
+ const c=counts(mats),t=mats.length,pct=t?Math.round(c.Done/t*100):0;
+ $('kTotal').textContent=t;$('kDone').textContent=c.Done;$('kPend').textContent=c.Pending;$('kNo').textContent=c['Not Done'];$('kPct').textContent=pct+'%';
+ $('chips').innerHTML=['','RM','PM'].map(k=>`<button class="chip ${tf===k?'on':''}" data-t="${k}">${k?TYPES[k]:'All Types'}</button>`).join(' ');
+ $('rInfo').textContent=lines.length?`Showing ${vl.length} of ${lines.length} Deliveries · ${rangeLabel()}${R?' ('+(R[0]||'Start')+' to '+(R[1]||'Today')+')':''}`:'';
+ const f=norm($('filter').value),s=$('sf').value;
+ const L=mats.filter(m=>(!tf||m.t===tf)&&(!s||m.st===s)&&(!f||norm(m.c).includes(f)||norm(m.n).includes(f)));
+ const empty=!lines.length?(isAdmin()?'Upload the Logbook to See Every Material and Its GRN Status.':'No Data Yet. Ask an Admin to Upload the Logbook.'):!t?'No Deliveries in the Selected Period. Choose a Longer Date Range.':'No Materials Match These Filters.';
+ $('rows').innerHTML=L.map(m=>`<tr data-c="${esc(m.c)}"><td>${esc(m.c)}</td><td>${esc(m.n)}</td><td><span class="tp">${m.t}</span></td><td>${m.total}</td><td>${m.done}</td><td>${m.pw}</td><td>${m.nd}</td><td><span class="pill ${cls[m.st]}">${m.st}</span></td><td>${esc(m.grn)}</td><td>${m.wait>0?`<button class="ghost sm" data-o="${esc(m.c)}">${isAdmin()?'Add GRN / Txn No.':'Details'}</button>`:''}</td></tr>`).join('')||`<tr><td colspan="10">${empty}</td></tr>`;
+ const W=mats.filter(m=>m.st!=='Done').sort((a,b)=>(a.st==='Not Done')!==(b.st==='Not Done')?(a.st==='Not Done'?-1:1):((a.old||'9')<(b.old||'9')?-1:1));
+ $('wCount').textContent=W.length;
+ $('watch').innerHTML=W.length?W.slice(0,60).map(m=>{const d=days(m.old);return `<div class="witem ${cls[m.st]}" data-c="${esc(m.c)}"><div><b>${esc(m.c)} – ${esc(m.n)}</b><small>${m.t} · ${m.st} · ${m.wait} Waiting</small></div><div class="d ${d>7?'late':''}">${d==null?'–':d+'d'}<span>Waiting</span></div></div>`}).join(''):`<div class="${t?'allok':'empty'}">${t?'All Materials Are GRN Done.':'Nothing to Show Until a Logbook Is Uploaded.'}</div>`;
+ if(openC)showDetail();
+ if(!$('ov').hidden)renderOverview()}
+$('chips').onclick=e=>{const b=e.target.closest('[data-t]');if(b){tf=b.dataset.t;render()}};
+$('sf').onchange=$('filter').oninput=render;
+function pick(e){const r=e.target.closest('[data-c]');if(r){$('qNo').value=r.dataset.c;runCheck()}}
+$('watch').onclick=pick;
+$('rows').onclick=e=>{const b=e.target.closest('[data-o]');if(b){$('dmNote').textContent='';$('dmBody').innerHTML='';openC=b.dataset.o;render();return}pick(e)};
+$('dmBody').onclick=e=>{const sb=e.target.closest('[data-s]');if(!sb||!isAdmin())return;
+ const k=sb.dataset.s,row=sb.closest('.dr'),g=row.querySelector('[data-g]').value.trim(),r=row.querySelector('[data-r]').value.trim(),o=mo(k);
+ if(!g){$('dmNote').textContent='Enter the GRN or Transaction Number First.';return}
+ if(o.m){$('dmNote').textContent='This GRN Must Be Completed in the Logbook.';return}
+ o.g=g;o.gd=fmt(new Date());if(r)o.r=r;marks[k]=o;saveMarks();$('dmNote').textContent='GRN / Transaction Number '+g+' Saved – Delivery Marked as Done.';render();if($('qNo').value)check()};
+$('dmBody').onchange=e=>{const i=e.target.closest('[data-r]');if(!i||!isAdmin())return;const k=i.dataset.r,o=mo(k),v=i.value.trim();if(v)o.r=v;else delete o.r;if(Object.keys(o).length)marks[k]=o;else delete marks[k];saveMarks()};
+const closeDetail=()=>{openC='';$('dm').hidden=true;$('dmNote').textContent='';$('dmBody').innerHTML=''};
+$('dmClose').onclick=closeDetail;
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('dm').hidden&&$('pw').hidden)closeDetail()});
+function syncRng(){$('rng').value=rng.m;$('rf').hidden=$('rt').hidden=rng.m!=='custom';$('rf').value=rng.f;$('rt').value=rng.t}
+const saveRng=()=>{try{localStorage.setItem('grn-rng',JSON.stringify(rng))}catch(e){}};
+$('rng').onchange=()=>{rng.m=$('rng').value;saveRng();syncRng();render()};
+$('rf').onchange=$('rt').onchange=()=>{rng.f=$('rf').value;rng.t=$('rt').value;saveRng();render()};
+$('checkBtn').onclick=runCheck;$('qNo').addEventListener('keydown',e=>{if(e.key==='Enter')runCheck()});
+/* upload */
+function readFile(f){
+ if(typeof XLSX==='undefined'){$('upInfo').textContent='The Excel Reader Could Not Load. Check the Internet Connection and Refresh.';return}
+ $('upInfo').textContent='Reading '+f.name+' …';
+ const rd=new FileReader();
+ rd.onload=()=>setTimeout(()=>{try{
+  const u8=new Uint8Array(rd.result);
+  const nm=XLSX.read(u8,{type:'array',bookSheets:true}).SheetNames.filter(n=>/sub material|\bpm\b|\brm\b/i.test(n));
+  const wb=XLSX.read(u8,{type:'array',cellDates:true,sheetRows:12000,sheets:nm.length?nm:undefined,cellFormula:false,cellHTML:false,cellNF:false,cellText:false,dense:true});
+  const o=parseWorkbook(XLSX,wb);if(!o.lines.length)throw new Error('No material rows with a quantity were found.');
+  lines=ensureKeys(o.lines);save();rng={m:'30',f:'',t:''};saveRng();syncRng();render();$('result').innerHTML='';
+  const ms=agg(vl,marks),c=counts(ms);
+  $('upInfo').textContent=`${f.name}: ${lines.length} Deliveries Read · Last 30 Days: ${vl.length} Deliveries, ${ms.length} Materials · ${c.Done} Done, ${c.Pending} Pending, ${c['Not Done']} Not Done`;
+ }catch(e){$('upInfo').textContent='Could Not Read This File: '+e.message}},30);
+ rd.onerror=()=>{$('upInfo').textContent='Could Not Open This File.'};
+ rd.readAsArrayBuffer(f)}
+function takeFile(f){if(!f||!isAdmin())return;if(!/\.(xlsx|xlsm|xls)$/i.test(f.name)){$('upInfo').textContent='Please Choose an Excel File (.xlsx).';return}
+ lines.length?askPass('Enter Password to Replace Existing Data',()=>readFile(f)):readFile(f)}
+$('dz').onclick=()=>$('file').click();$('dz').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';takeFile(f)};
+['dragover','dragenter'].forEach(ev=>$('dz').addEventListener(ev,e=>{e.preventDefault();$('dz').classList.add('over')}));
+['dragleave','drop'].forEach(ev=>$('dz').addEventListener(ev,()=>$('dz').classList.remove('over')));
+$('dz').addEventListener('drop',e=>{e.preventDefault();takeFile(e.dataTransfer.files[0])});
+$('clearBtn').onclick=()=>isAdmin()&&askPass('Enter Password to Delete All Data',()=>{lines=[];marks={};save();saveMarks();render();$('result').innerHTML='';$('upInfo').textContent='All Data Deleted.'});
+/* password */
+const PWK='grn-admin-pass',hsh=s=>{let x=2166136261;for(const c of s){x^=c.codePointAt(0);x=Math.imul(x,16777619)>>>0}return x.toString(16)};
+const CK='grn-creds-v1';
+function getCreds(){let c=null;try{c=JSON.parse(localStorage.getItem(CK))}catch(e){}
+ if(!c||!c.au){let ap=hsh('Hemas@123');try{const o=localStorage.getItem(PWK);if(o)ap=o}catch(e){}c={au:'admin',ap,vu:'viewer',vp:hsh('View@123')}}return c}
+function saveCreds(c){try{localStorage.setItem(CK,JSON.stringify(c))}catch(e){}}
+const passHash=()=>getCreds().ap;
+let pwCb=null,pwChange=false,fails=0,lockUntil=0;
+function askPass(title,cb,change){pwCb=cb;pwChange=!!change;$('pwTitle').textContent=title;$('pwIn').value='';$('pwNew').value='';$('pwErr').textContent='';$('pwNewWrap').hidden=!change;$('pw').hidden=false;$('pwIn').focus()}
+$('pwCancel').onclick=()=>{$('pw').hidden=true;pwCb=null};
+$('pwOk').onclick=()=>{
+ if(Date.now()<lockUntil){$('pwErr').textContent='Too Many Wrong Attempts. Try Again in a Minute.';return}
+ if(hsh($('pwIn').value)!==passHash()){fails++;$('pwIn').value='';
+  if(fails>=3){lockUntil=Date.now()+60000;fails=0;$('pwErr').textContent='Too Many Wrong Attempts. Locked for 1 Minute.'}else $('pwErr').textContent='Wrong Password. Nothing Was Changed.';return}
+ if(pwChange){const n=$('pwNew').value;if(n.length<4){$('pwErr').textContent='New Password Needs at Least 4 Characters.';return}try{localStorage.setItem(PWK,hsh(n))}catch(e){}}
+ fails=0;$('pw').hidden=true;const cb=pwCb;pwCb=null;cb&&cb()};
+['pwIn','pwNew'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter')$('pwOk').click();if(e.key==='Escape')$('pwCancel').click()}));
+$('pwBtn').onclick=()=>isAdmin()&&askPass('Enter Admin Password to Manage Logins',()=>{const c=getCreds();$('cAu').value=c.au;$('cVu').value=c.vu;$('cAp').value='';$('cVp').value='';$('cmErr').textContent='';$('cm').hidden=false;$('cAu').focus()});
+$('cmCancel').onclick=()=>{$('cm').hidden=true};
+$('cmSave').onclick=()=>{const c=getCreds(),au=$('cAu').value.trim(),vu=$('cVu').value.trim(),ap=$('cAp').value,vp=$('cVp').value;
+ if(!au||!vu){$('cmErr').textContent='Both Usernames Are Required.';return}
+ if(au.toLowerCase()===vu.toLowerCase()){$('cmErr').textContent='Admin and Viewer Usernames Must Be Different.';return}
+ if((ap&&ap.length<4)||(vp&&vp.length<4)){$('cmErr').textContent='Passwords Need at Least 4 Characters.';return}
+ c.au=au;c.vu=vu;if(ap)c.ap=hsh(ap);if(vp)c.vp=hsh(vp);saveCreds(c);$('cm').hidden=true;$('upInfo').textContent='Logins Updated.'};
+/* overview */
+const SITES=['3P Plant – CD','3P Plant – RP','3P Plant – Hespurus','3P Plant – PR'];
+function ovCard(title,c,dl,extra){const t=c.Done+c.Pending+c['Not Done'],pct=t?Math.round(c.Done/t*100):0,a=t?c.Done/t*360:0,b=t?(c.Done+c.Pending)/t*360:0;
+ const bg=t?`conic-gradient(var(--ok) 0 ${a}deg,var(--wait) ${a}deg ${b}deg,var(--no) ${b}deg 360deg)`:'var(--panel2)';
+ const bar=(l,v,col)=>`<div class="bar"><div class="lab"><span>${l}</span><b>${v}</b></div><div class="track"><div class="fill" style="width:${t?v/t*100:0}%;background:${col}"></div></div></div>`;
+ return `<section class="card ovc ${extra}"><h2>${esc(title)}</h2><div class="ovtop"><div class="donut" style="background:${bg}"><i>${pct}%</i></div><div class="ovnum"><b>${t}</b><span>Materials · ${dl} Deliveries</span></div></div>${bar('GRN Done',c.Done,'var(--ok)')}${bar('GRN Pending',c.Pending,'var(--wait)')}${bar('GRN Not Done',c['Not Done'],'var(--no)')}</section>`}
+function renderOverview(){const tot={Done:0,Pending:0,'Not Done':0};let dl=0,R=getRange();
+ const cards=SITES.map(s=>{const cur=keyOf(s)===KEY,ls=(cur?lines:readSite(s)).filter(l=>inR(l,R)),c=counts(agg(ls,cur?marks:readMarks(s)));for(const k in tot)tot[k]+=c[k];dl+=ls.length;return ovCard(s,c,ls.length,keyOf(s)===KEY?'cur':'')});
+ $('ov').innerHTML=ovCard('All Sites Combined',tot,dl,'all')+cards.join('')}
+function tab(ov){document.body.classList.toggle('ovmode',ov);$('tabDash').classList.toggle('on',!ov);$('tabOv').classList.toggle('on',ov);$('ov').hidden=!ov;if(ov)renderOverview()}
+$('tabDash').onclick=()=>tab(false);$('tabOv').onclick=()=>tab(true);
+/* full screen, site picker */
+const fsEl=()=>document.fullscreenElement||document.webkitFullscreenElement;
+function toggleFS(){const d=document,el=d.documentElement;
+ if(document.body.classList.contains('fullview')){setView(false);return}
+ if(fsEl()){const x=d.exitFullscreen||d.webkitExitFullscreen;if(x)x.call(d);return}
+ const rq=el.requestFullscreen||el.webkitRequestFullscreen||el.msRequestFullscreen,fb=()=>{setView(true);blocked()};
+ if(!rq||d.fullscreenEnabled===false){fb();return}
+ try{const p=rq.call(el,{navigationUI:'hide'});if(p&&p.catch)p.catch(fb)}catch(e){fb()}}
+function blocked(){const t=$('toast');t.innerHTML='Full Screen Is Blocked Inside This Window, so Full View Is On. <button id="newTab">Open in New Tab</button>';t.hidden=false;
+ $('newTab').onclick=()=>{window.open(location.href,'_blank','noopener');t.hidden=true};setTimeout(()=>{t.hidden=true},12000)}
+function setView(on){document.body.classList.toggle('fullview',on);$('fsBtn').textContent=on?'Exit Full View':'Full Screen'}
+$('fsBtn').onclick=toggleFS;
+document.addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey||!$('pw').hidden)return;if((e.key==='f'||e.key==='F')&&!/INPUT|SELECT|TEXTAREA/.test((document.activeElement||{}).tagName||'')){e.preventDefault();toggleFS()}});
+document.querySelector('.top h1').ondblclick=toggleFS;
+const fsChange=()=>$('fsBtn').textContent=fsEl()?'Exit Full Screen':'Full Screen';
+document.addEventListener('fullscreenchange',fsChange);document.addEventListener('webkitfullscreenchange',fsChange);
+function enter(site){KEY=keyOf(site);SITE=site;lines=readSite(site);marks=readMarks(site);tf='';openC='';syncRng();$('siteTag').textContent=site;['qNo','filter'].forEach(id=>$(id).value='');$('sf').value='';$('result').innerHTML='';
+ $('upInfo').textContent=lines.length?`${lines.length} Deliveries Loaded from the Last Upload.`:'No Logbook Uploaded Yet.';
+ document.body.classList.remove('picking');tab(false);render();$('qNo').focus()}
+function showStep(n){$('step0').hidden=n!==0;$('step1').hidden=n!==1;$('backBtn').hidden=n!==1;$('pTitle').textContent=n===0?'Sign In to Continue':'Select the 3P Plant'}
+function setRole(r){ROLE=r;document.body.classList.toggle('viewer',r==='viewer');$('roleTag').textContent=r==='admin'?'Admin':'Viewer'}
+function login(){const u=$('lu').value.trim().toLowerCase(),pw=$('lp').value;
+ if(Date.now()<lockUntil){$('lerr').textContent='Too Many Wrong Attempts. Try Again in a Minute.';return}
+ const c=getCreds();let r='';
+ if(u===c.au.toLowerCase()&&hsh(pw)===c.ap)r='admin';else if(u===c.vu.toLowerCase()&&hsh(pw)===c.vp)r='viewer';
+ if(!r){fails++;$('lp').value='';if(fails>=3){lockUntil=Date.now()+60000;fails=0;$('lerr').textContent='Too Many Wrong Attempts. Locked for 1 Minute.'}else $('lerr').textContent='Wrong Username or Password.';return}
+ fails=0;$('lerr').textContent='';$('lp').value='';setRole(r);showStep(1)}
+$('lbtn').onclick=login;['lu','lp'].forEach(id=>$(id).addEventListener('keydown',e=>{if(e.key==='Enter')login()}));
+function signOut(){ROLE='';document.body.classList.remove('viewer');document.body.classList.add('picking');$('roleTag').textContent='';$('lu').value='';$('lp').value='';$('lerr').textContent='';showStep(0)}
+$('step1').onclick=e=>{const b=e.target.closest('[data-p]');if(b)enter('3P Plant – '+b.dataset.p)};
+$('backBtn').onclick=signOut;
+$('siteBtn').onclick=()=>{showStep(1);document.body.classList.add('picking')};
+$('roleBtn').onclick=signOut;
+
+</script>
+</body>
+</html>
